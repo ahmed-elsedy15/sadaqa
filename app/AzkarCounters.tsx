@@ -1,36 +1,23 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { content } from "./content";
+import type { AzkarItem } from "./azkar-data";
+import { cairoDayKey, readAzkarCounts } from "./azkar-progress";
 
-type AzkarItem = (typeof content.azkar.morning)[number];
-
-function localDayKey() {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-}
-
-export default function AzkarCounters({ items, labels, scope }: { items: AzkarItem[]; labels: typeof content.azkar; scope: string }) {
+export default function AzkarCounters({ items, scope, groups = [], sourceNote }: { items: AzkarItem[]; scope: string; groups?: { title: string; start: number }[]; sourceNote?: string }) {
   const [day, setDay] = useState("");
   const [counts, setCounts] = useState<number[]>(items.map(() => 0));
 
   useEffect(() => {
     const refresh = () => {
-      const today = localDayKey();
+      const today = cairoDayKey();
       setDay(today);
-      try {
-        const stored = JSON.parse(localStorage.getItem(`azkar:${scope}:${today}`) || "[]") as number[];
-        setCounts(items.map((item, index) => Math.min(item.repetitions, stored[index] || 0)));
-      } catch {
-        setCounts(items.map(() => 0));
-      }
+      setCounts(readAzkarCounts(scope, items, today));
     };
     refresh();
-    const now = new Date();
-    const untilMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime() - now.getTime() + 50;
-    const timer = window.setTimeout(refresh, untilMidnight);
-    return () => window.clearTimeout(timer);
-  }, [items, day, scope]);
+    const timer = window.setInterval(refresh, 30_000);
+    return () => window.clearInterval(timer);
+  }, [items, scope]);
 
   function increment(index: number) {
     if (!day) return;
@@ -45,18 +32,19 @@ export default function AzkarCounters({ items, labels, scope }: { items: AzkarIt
     try { localStorage.removeItem(`azkar:${scope}:${day}`); } catch {}
   }
 
-  return (
-    <div className="azkar-list">
-      {items.map((item, index) => (
-        <article className="azkar-card" key={item.id}>
-          <p className="azkar-text">{item.text}</p>
-          <a className="azkar-source" href={item.sourceUrl} target="_blank" rel="noreferrer">{item.source}</a>
-          <button className="share azkar-count" onClick={() => increment(index)} disabled={counts[index] >= item.repetitions}>
-            {counts[index] >= item.repetitions ? labels.complete : labels.tap} · {counts[index]} / {item.repetitions}
-          </button>
-        </article>
-      ))}
-      <button onClick={reset}>{labels.reset}</button>
-    </div>
-  );
+  const completed = items.reduce((total, item, index) => total + (counts[index] >= item.repetitions ? 1 : 0), 0);
+  return <div className="azkar-list">
+    <p className="azkar-progress" aria-live="polite">اكتمل {completed} من {items.length}</p>
+    {items.map((item, index) => <div key={item.id}>
+      {groups.find((group) => group.start === index) && <h2 className="azkar-group-title">{groups.find((group) => group.start === index)?.title}</h2>}
+      <article className="azkar-card">
+        <p className="azkar-text" dir="rtl">{item.text}</p>
+        <p className="azkar-source"><a href={item.sourceUrl} target="_blank" rel="noreferrer">{item.source}</a> · {item.reference} · {sourceNote ?? `التكرار: ${item.repetitions}`}</p>
+        <button className="share azkar-count" onClick={() => increment(index)} disabled={counts[index] >= item.repetitions}>
+          {counts[index] >= item.repetitions ? "اكتمل العدد" : "اضغط للعد"} · {counts[index]} / {item.repetitions}
+        </button>
+      </article>
+    </div>)}
+    <button onClick={reset}>إعادة العداد</button>
+  </div>;
 }

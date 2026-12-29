@@ -1,14 +1,15 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { content } from "./content";
 import { person } from "./config";
 
 const API = "https://api.mp3quran.net/v4";
+const SURAHS_API = "https://mp3quran.net/api/v3/suwar?language=ar";
 const positionsKey = "sadaqa-quran-positions";
 const preferencesKey = "sadaqa-quran-selection";
 
 type Reciter = { code: string; name: string; name_latin?: string };
+type Surah = { chapter: number; name: string };
 type Recitation = {
   code: string;
   style?: string;
@@ -16,12 +17,14 @@ type Recitation = {
   coverage?: { surahs?: number[]; complete?: boolean };
 };
 type PlayerValue = {
+  surahs: Surah[]; surahLoading: boolean; surahError: string;
   reciters: Reciter[]; recitations: Recitation[]; reciterCode: string; recitationCode: string;
   reciterLoading: boolean; recitationLoading: boolean; recitationLoaded: boolean;
   selectedChapter: number | null; loading: boolean; error: string; reciterError: string;
   currentTime: number; duration: number; isPlaying: boolean;
   chooseReciter: (code: string) => void; chooseRecitation: (code: string) => void;
-  reloadReciters: () => void; playSurah: (chapter: number) => Promise<void>; retry: () => Promise<void>;
+  reloadReciters: () => void; reloadSurahs: () => void; isSurahAvailable: (chapter: number) => boolean;
+  playSurah: (chapter: number) => Promise<void>; retry: () => Promise<void>;
   toggle: () => Promise<void>; seek: (delta: number) => void; seekTo: (time: number) => void;
   previous: () => Promise<void>; next: () => Promise<void>;
 };
@@ -48,24 +51,28 @@ function saveSelection(reciter: string, recitation: string) {
   try { localStorage.setItem(preferencesKey, JSON.stringify({ reciter, recitation })); }
   catch { /* playback continues when storage is unavailable */ }
 }
-async function getJson(url: string) {
+async function getJson(url: string, audioRequest = true) {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 15000);
   try {
     const response = await fetch(url, { signal: controller.signal, headers: { Accept: "application/json" } });
     let payload: unknown;
     try { payload = await response.json(); }
-    catch { throw new Error("استجابة خدمة الصوت غير مفهومة."); }
+    catch { throw new Error(audioRequest ? "استجابة خدمة الصوت غير مفهومة." : "استجابة قائمة السور غير مفهومة."); }
     if (!response.ok) {
       const body = payload as { error?: { code?: string; message?: string } };
-      if (response.status === 404 || body?.error?.code === "audio_missing") throw new Error("لا يتوفر تسجيل لهذه السورة ضمن هذه التلاوة.");
+      if (response.status === 404 || body?.error?.code === "audio_missing") {
+        if (audioRequest) throw new Error("لا يتوفر تسجيل لهذه السورة ضمن هذه التلاوة.");
+        throw new Error("تعذر تحميل أسماء السور من خدمة MP3Quran.");
+      }
       if (response.status === 429) throw new Error("الطلبات كثيرة الآن. انتظر قليلًا ثم أعد المحاولة.");
-      throw new Error("تعذر الاتصال بخدمة MP3Quran. حاول مرة أخرى.");
+      throw new Error(audioRequest ? "تعذر الاتصال بخدمة MP3Quran. حاول مرة أخرى." : "تعذر تحميل أسماء السور من خدمة MP3Quran.");
     }
     return payload;
   } catch (reason) {
-    if (reason instanceof DOMException && reason.name === "AbortError") throw new Error("انتهت مهلة الاتصال بخدمة الصوت. تحقق من الإنترنت وأعد المحاولة.");
-    if (reason instanceof TypeError) throw new Error("تعذر الاتصال بالإنترنت أو بخدمة الصوت.");
+    if (reason instanceof DOMException && reason.name === "AbortError")
+      throw new Error(audioRequest ? "انتهت مهلة الاتصال بخدمة الصوت. تحقق من الإنترنت وأعد المحاولة." : "انتهت مهلة تحميل أسماء السور. تحقق من الإنترنت وأعد المحاولة.");
+    if (reason instanceof TypeError) throw new Error(audioRequest ? "تعذر الاتصال بالإنترنت أو بخدمة الصوت." : "تعذر تحميل أسماء السور من خدمة MP3Quran.");
     throw reason;
   } finally { window.clearTimeout(timer); }
 }
@@ -81,6 +88,14 @@ function recitationName(item: Recitation) {
   const riwayah = item.riwayahs?.map((entry) => entry.name || entry.code).filter(Boolean).join("، ") || "رواية غير محددة";
   return `${riwayah} · ${styleName(item.style)}`;
 }
+function recitationHasSurah(item: Recitation | undefined, chapter: number) {
+  if (!item) return false;
+  if (Array.isArray(item.coverage?.surahs)) return item.coverage.surahs.includes(chapter);
+  return item.coverage?.complete !== false;
+}
+function surahTitle(item: Surah) {
+  return `سورة ${item.name}`;
+}
 export function formatAudioTime(seconds: number) {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
   const value = Math.floor(seconds);
@@ -93,6 +108,9 @@ export function QuranPlayerProvider({ children }: { children: ReactNode }) {
   const selectionRequestRef = useRef(0);
   const initialRecitationsStartedRef = useRef(false);
   const autoplayRef = useRef(false);
+  const [surahs, setSurahs] = useState<Surah[]>([]);
+  const [surahLoading, setSurahLoading] = useState(true);
+  const [surahError, setSurahError] = useState("");
   const [reciters, setReciters] = useState<Reciter[]>([]);
   const [recitations, setRecitations] = useState<Recitation[]>([]);
   const [reciterCode, setReciterCode] = useState("");
@@ -107,6 +125,29 @@ export function QuranPlayerProvider({ children }: { children: ReactNode }) {
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
+
+  const loadSurahs = useCallback(async () => {
+    setSurahLoading(true); setSurahError("");
+    try {
+      const result = await getJson(SURAHS_API, false) as { suwar?: unknown };
+      if (!Array.isArray(result.suwar)) throw new Error("استجابة قائمة السور غير متوقعة.");
+      const rows = result.suwar.flatMap((value): Surah[] => {
+        if (!value || typeof value !== "object") return [];
+        const row = value as { id?: unknown; name?: unknown };
+        return typeof row.id === "number" && Number.isInteger(row.id) && typeof row.name === "string"
+          ? [{ chapter: row.id, name: row.name }]
+          : [];
+      });
+      const chapters = new Set(rows.map((item) => item.chapter));
+      if (rows.length !== 114 || chapters.size !== 114 || Array.from({ length: 114 }, (_, index) => index + 1).some((chapter) => !chapters.has(chapter)))
+        throw new Error("لم تُرجع خدمة MP3Quran أسماء السور الـ114 كاملة.");
+      setSurahs(rows.sort((a, b) => a.chapter - b.chapter));
+    } catch (reason) {
+      setSurahError(reason instanceof Error ? reason.message : "تعذر تحميل أسماء السور.");
+    } finally { setSurahLoading(false); }
+  }, []);
+
+  useEffect(() => { void loadSurahs(); }, [loadSurahs]);
 
   useEffect(() => {
     document.body.classList.toggle("has-quran-player", selectedChapter !== null);
@@ -192,10 +233,13 @@ export function QuranPlayerProvider({ children }: { children: ReactNode }) {
     stopAudio(); setSelectedChapter(null); setError(""); setRecitationCode(code); saveSelection(reciterCode, code);
   }, [recitationCode, recitations, reciterCode, stopAudio]);
 
+  const selectedRecitation = recitations.find((item) => item.code === recitationCode);
+  const isSurahAvailable = useCallback((chapter: number) => recitationHasSurah(selectedRecitation, chapter), [selectedRecitation]);
+
   const playSurah = useCallback(async (chapter: number) => {
     if (!recitationCode) return;
     const selectedRecitation = recitations.find((item) => item.code === recitationCode);
-    if (selectedRecitation?.coverage?.surahs && !selectedRecitation.coverage.surahs.includes(chapter)) {
+    if (selectedRecitation && !recitationHasSurah(selectedRecitation, chapter)) {
       stopAudio(); setSelectedChapter(chapter); setError("هذه السورة غير متوفرة في تسجيل التلاوة المحددة. اختر تلاوة أخرى."); return;
     }
     const audio = audioRef.current;
@@ -235,10 +279,11 @@ export function QuranPlayerProvider({ children }: { children: ReactNode }) {
   }, [audioUrl]);
   const move = useCallback(async (offset: number) => {
     if (selectedChapter === null) return;
-    const index = content.quran.items.findIndex((item) => item.chapter === selectedChapter);
-    const target = content.quran.items[index + offset];
+    const available = surahs.filter((item) => isSurahAvailable(item.chapter));
+    const index = available.findIndex((item) => item.chapter === selectedChapter);
+    const target = available[index + offset];
     if (target) await playSurah(target.chapter);
-  }, [playSurah, selectedChapter]);
+  }, [isSurahAvailable, playSurah, selectedChapter, surahs]);
   const previous = useCallback(() => move(-1), [move]);
   const next = useCallback(() => move(1), [move]);
   const retry = useCallback(async () => {
@@ -270,11 +315,11 @@ export function QuranPlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (selectedChapter === null || !("mediaSession" in navigator)) return;
     const session = navigator.mediaSession;
-    const item = content.quran.items.find((surah) => surah.chapter === selectedChapter);
+    const item = surahs.find((surah) => surah.chapter === selectedChapter);
     if (!item) return;
     try {
       if (typeof MediaMetadata !== "undefined") session.metadata = new MediaMetadata({
-        title: item.name,
+        title: surahTitle(item),
         artist: `صدقة جارية على روح ${person.name}`,
         album: `${reciters.find((item) => item.code === reciterCode)?.name ?? ""} · ${recitations.find((item) => item.code === recitationCode) ? recitationName(recitations.find((item) => item.code === recitationCode)!) : ""}`,
         artwork: [{ src: "/icon-512.png", sizes: "512x512", type: "image/png" }],
@@ -286,7 +331,7 @@ export function QuranPlayerProvider({ children }: { children: ReactNode }) {
       session.setActionHandler("previoustrack", () => { void previous(); });
       session.setActionHandler("nexttrack", () => { void next(); });
     } catch { /* Media Session is optional */ }
-  }, [selectedChapter, next, previous, seek, reciters, reciterCode, recitations, recitationCode]);
+  }, [selectedChapter, next, previous, seek, reciters, reciterCode, recitations, recitationCode, surahs]);
 
   useEffect(() => {
     if (!("mediaSession" in navigator) || typeof navigator.mediaSession.setPositionState !== "function" || duration <= 0) return;
@@ -295,11 +340,13 @@ export function QuranPlayerProvider({ children }: { children: ReactNode }) {
   }, [currentTime, duration, isPlaying]);
 
   const value = useMemo<PlayerValue>(() => ({
+    surahs, surahLoading, surahError,
     reciters, recitations, reciterCode, recitationCode, reciterLoading, recitationLoading, recitationLoaded: !!recitationCode,
-    selectedChapter, loading, error, reciterError, currentTime, duration, isPlaying, chooseReciter, chooseRecitation,
+    selectedChapter, loading, error, reciterError, currentTime, duration, isPlaying, isSurahAvailable, chooseReciter, chooseRecitation,
     reloadReciters: () => { initialRecitationsStartedRef.current = false; setReciterCode(""); setRecitationCode(""); setRecitations([]); void loadReciters(); },
+    reloadSurahs: () => { void loadSurahs(); },
     playSurah, retry, toggle, seek, seekTo, previous, next,
-  }), [reciters, recitations, reciterCode, recitationCode, reciterLoading, recitationLoading, selectedChapter, loading, error, reciterError, currentTime, duration, isPlaying, chooseReciter, chooseRecitation, loadReciters, playSurah, retry, toggle, seek, seekTo, previous, next]);
+  }), [surahs, surahLoading, surahError, reciters, recitations, reciterCode, recitationCode, reciterLoading, recitationLoading, selectedChapter, loading, error, reciterError, currentTime, duration, isPlaying, isSurahAvailable, chooseReciter, chooseRecitation, loadReciters, loadSurahs, playSurah, retry, toggle, seek, seekTo, previous, next]);
   return <PlayerContext.Provider value={value}>
     {children}
     <audio ref={audioRef} src={audioUrl || undefined} preload="none" className="quran-audio-element" onLoadedMetadata={onLoadedMetadata} onDurationChange={() => setDuration(audioRef.current?.duration ?? 0)} onTimeUpdate={onTimeUpdate} onPlay={() => setIsPlaying(true)} onPause={() => setIsPlaying(false)} onError={() => { if (audioUrl) setError("فشل تحميل ملف الصوت. تحقق من الاتصال ثم أعد المحاولة."); }} onEnded={() => setIsPlaying(false)} />
@@ -309,7 +356,8 @@ export function QuranPlayerProvider({ children }: { children: ReactNode }) {
 
 function QuranControls({ sticky = false }: { sticky?: boolean }) {
   const player = useQuranPlayer();
-  const title = content.quran.items.find((item) => item.chapter === player.selectedChapter)?.name ?? "القرآن الكريم";
+  const item = player.surahs.find((surah) => surah.chapter === player.selectedChapter);
+  const title = item ? surahTitle(item) : "القرآن الكريم";
   const remain = Math.max(0, player.duration - player.currentTime);
   return <div className={sticky ? "quran-controls quran-sticky-controls" : "quran-controls"}>
     <strong>{title}</strong>

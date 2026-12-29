@@ -32,12 +32,12 @@ export default function AdminCustomDuas() {
     catch { setMessage("تعذر حذف الدعاء. تحقق من صلاحية الأدمن."); }
     finally { setBusy(false); }
   }
-  function section(title: string, collectionName: "fridayDuas" | "adminDuas", value: string, setValue: (value: string) => void, rows: Dua[]) {
-    return <section className="admin-section"><h2>{title}</h2><form className="admin-form" onSubmit={(event) => { event.preventDefault(); void add(collectionName, value); }}>
+  function section(title: string, collectionName: "fridayDuas" | "adminDuas", value: string, setValue: (value: string) => void, rows: Dua[], hint?: string) {
+    return <section className="admin-section"><h2>{title}</h2>{hint && <p className="muted">{hint}</p>}<form className="admin-form" onSubmit={(event) => { event.preventDefault(); void add(collectionName, value); }}>
       <label>نص الدعاء<textarea value={value} maxLength={500} minLength={1} required rows={4} onChange={(event) => setValue(event.target.value)} /></label>
       <button className="share" disabled={busy || !value.trim()}>إضافة</button>
     </form>
     {rows.map((dua) => <article className="admin-item" key={dua.id}><p>{dua.text}</p><button disabled={busy} onClick={() => void remove(collectionName, dua.id)}>حذف</button></article>)}</section>;
   }
-  return <div><p className="admin-status" role="status">{message}</p>{section("أدعية الجمعة", "fridayDuas", fridayText, setFridayText, friday)}{section("الأدعية المميزة", "adminDuas", featuredText, setFeaturedText, featured)}</div>;
+  return <div><p className="admin-status" role="status">{message}</p>{section("أدعية الجمعة", "fridayDuas", fridayText, setFridayText, friday, "يُختار دعاء عشوائي من هذه القائمة كل جمعة. إذا لم تُضف أدعية، يُختار دعاء افتراضي.")}{section("الأدعية المميزة", "adminDuas", featuredText, setFeaturedText, featured)}</div>;
 }

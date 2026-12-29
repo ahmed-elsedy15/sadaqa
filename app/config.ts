@@ -2,5 +2,5 @@
 export const person = {
   name: "هيام السيد عبدالشافي",
   gender: "female" as "male" | "female",
-  dates: "١٩٦٠ – ٢٠٢٦",
+  dates: "١٦ ديسمبر ٢٠٢٦",
 };

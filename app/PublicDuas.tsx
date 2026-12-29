@@ -4,7 +4,7 @@ import { collection, onSnapshot, orderBy, query } from "firebase/firestore";
 import { db } from "../lib/firebase";
 
 type Dua = { id: string; text: string };
-export default function PublicDuas({ collectionName, title }: { collectionName: "fridayDuas" | "adminDuas"; title: string }) {
+export default function PublicDuas({ collectionName, title }: { collectionName: "adminDuas"; title: string }) {
   const [duas, setDuas] = useState<Dua[]>([]);
   useEffect(() => {
     if (!db) return;

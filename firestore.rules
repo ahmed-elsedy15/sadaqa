@@ -50,7 +50,7 @@ service cloud.firestore {
     }
 
     match /fridayDuas/{id} {
-      allow read: if true;
+      allow read: if isAdmin();
       allow create: if isAdmin()
         && request.resource.data.keys().hasOnly(['text', 'createdAt'])
         && request.resource.data.text is string

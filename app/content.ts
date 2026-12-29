@@ -49,10 +49,8 @@ export const content = {
     ["/duas", "الأدعية"],
     ["/sebha", "السبحة"],
     ["/khatma", "الختمة"],
-    ["/memories", "ذكريات"],
     ["/azkar", "الأذكار"],
     ["/quran", "القرآن"],
-    ["/friday", "الجمعة"],
   ],
 
   azkar: {

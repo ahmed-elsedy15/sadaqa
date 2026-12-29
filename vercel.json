@@ -1,1 +1,8 @@
-{ "crons": [{ "path": "/api/remind", "schedule": "0 17 * * *" }] }
+{
+  "crons": [
+    { "path": "/api/remind", "schedule": "0 7 * * *" },
+    { "path": "/api/remind", "schedule": "0 17 * * *" },
+    { "path": "/api/remind?azkar=morning", "schedule": "0 4 * * *" },
+    { "path": "/api/remind?azkar=evening", "schedule": "0 14 * * *" }
+  ]
+}

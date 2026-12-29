@@ -1,0 +1,8 @@
+node_modules/
+.next/
+.env*
+!.env.example
+key.json.json
+*service-account*.json
+*firebase-adminsdk*.json
+*.pem
